@@ -93,8 +93,8 @@ export interface Impact {
 
 const COLORS = [0xd9d4c7, 0x2f3a4a, 0x8c2f39, 0x5b6770, 0x9fb1bf, 0x3f5e4a, 0xc9a66b, 0x1f1f22, 0x6d4c7d, 0xe3dccf, 0x4d6f8f, 0xa34d2f];
 const TRUCK_COLORS = [0x2d5f8a, 0xb23a2e, 0xe2e2e2, 0x3c6e47, 0x404448];
-const BODY_OFFSET: Record<CarKind, number> = { sedan: -0.32, hatch: -0.25, van: -0.35, truck: 0, f1: 0.5, drift: 0.21 };
-const MASS: Record<CarKind, number> = { sedan: 1450, hatch: 1150, van: 2100, truck: 14000, f1: 800, drift: 1300 };
+const BODY_OFFSET: Record<CarKind, number> = { sedan: -0.32, hatch: -0.25, van: -0.35, truck: 0, f1: 0.5, drift: 0.21, crawler: -0.15 };
+const MASS: Record<CarKind, number> = { sedan: 1450, hatch: 1150, van: 2100, truck: 14000, f1: 800, drift: 1300, crawler: 2100 };
 
 const BEHIND = 380;
 const AHEAD = 950;

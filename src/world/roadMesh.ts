@@ -3,6 +3,7 @@ import { hash1 } from '../core/rng';
 import { GeomBuilder } from './geom';
 import { isHump, KERB_WIDTH, kerbCuts, type KerbType } from './kerbs';
 import { DS, rowPoint, SHOULDER_DY, type RoadPath } from './road';
+import { ROCK_CELL, rockIn, rockShape, type Rock } from './rocks';
 
 /** Samples per road chunk (100 m). */
 export const CHUNK_SAMPLES = 50;
@@ -39,6 +40,16 @@ function buildProfile(road: RoadPath): Strip[] {
     add(-W, -W + 0.35, () => WHITE);
     add(-W + 0.35, W - 0.35, asphalt);
     add(W - 0.35, W, () => WHITE);
+  } else if (p.markings === 'trail') {
+    // Bare dirt, two darker ruts where the wheels run.
+    const rutA = asphaltA.clone().multiplyScalar(0.84);
+    const rutB = asphaltB.clone().multiplyScalar(0.84);
+    const rut = (i: number) => (hash1(seed, i >> 2) > 0.5 ? rutA : rutB);
+    add(-W, -1.2, asphalt);
+    add(-1.2, -0.5, rut);
+    add(-0.5, 0.5, asphalt);
+    add(0.5, 1.2, rut);
+    add(1.2, W, asphalt);
   } else if (p.markings === 'country') {
     add(-W, -W + 0.3, asphalt);
     add(-W + 0.3, -W + 0.45, () => WHITE);
@@ -95,6 +106,36 @@ function kerbQuads(
     const u1 = side * (W + n1);
     const dy = (j: number, u: number) => road.kerbDy(j * DS, u);
     g.quad(pt(i, u0, dy(i, u0)), pt(i, u1, dy(i, u1)), pt(i + 1, u0, dy(i + 1, u0)), pt(i + 1, u1, dy(i + 1, u1)), color(a, (cuts[k] + cuts[k + 1]) / 2));
+  }
+}
+
+/** Rings and segments of a rock's mesh: its heights match rockDy within about a centimetre. */
+const ROCK_RINGS = 6;
+const ROCK_SEGMENTS = 12;
+
+/**
+ * A rock as a dome of rings around its centre, each vertex at the height
+ * rockDy gives the wheels there (its rim tucked 2 cm into the trail so no
+ * seam shows), in its own shade of the road's rock colour.
+ */
+export function rockQuads(g: GeomBuilder, rock: Rock, seed: number, base: number, at: (s: number, u: number, dy: number) => number[]): void {
+  const color = new THREE.Color(base).multiplyScalar(0.8 + 0.35 * hash1(seed + 89, Math.round(rock.s * 10)));
+  const ring = (k: number): number[][] => {
+    const d = k / ROCK_RINGS;
+    const dy = k === ROCK_RINGS ? -0.02 : rock.h * rockShape(d);
+    const pts: number[][] = [];
+    for (let j = 0; j <= ROCK_SEGMENTS; j++) {
+      const t = (j / ROCK_SEGMENTS) * Math.PI * 2;
+      pts.push(at(rock.s + Math.cos(t) * d * rock.r, rock.u + Math.sin(t) * d * rock.r, dy));
+    }
+    return pts;
+  };
+  let inner = ring(0);
+  for (let k = 1; k <= ROCK_RINGS; k++) {
+    const outer = ring(k);
+    // Around the ring is +u at its front (+s) and outwards is +s there, as a road strip's quads: they face up.
+    for (let j = 0; j < ROCK_SEGMENTS; j++) g.quad(inner[j], inner[j + 1], outer[j], outer[j + 1], color);
+    inner = outer;
   }
 }
 
@@ -228,6 +269,14 @@ export function buildRoadChunk(
     if (p.kerbs) {
       kerbQuads(g, road, i, 1, pt);
       kerbQuads(g, road, i, -1, pt);
+    }
+    if (p.rocks && !road.loop) {
+      // Each rock is drawn with the chunk its centre lies in.
+      const s0 = i * DS;
+      for (let c = Math.floor(s0 / ROCK_CELL); c * ROCK_CELL < s0 + DS; c++) {
+        const rock = rockIn(road.seed, p.rocks, p.width, c);
+        if (rock && rock.s >= s0 && rock.s < s0 + DS) rockQuads(g, rock, road.seed, p.colors.rock, at);
+      }
     }
     // Skirts hide the seam between road and terrain.
     const skirt = 0x4a4a46;

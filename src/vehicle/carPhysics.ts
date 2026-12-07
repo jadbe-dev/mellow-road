@@ -1,5 +1,5 @@
 import { approach, clamp, damp, G, lerp, smoothstep } from '../core/math';
-import type { CarParams } from '../modes/types';
+import type { BodyStops, CarParams, DiffParams } from '../modes/types';
 import { Gearbox, torqueAt } from './gearbox';
 import { combinedSlip, effectiveMu, peakSlipAngle, type TyreForce } from './tyre';
 import type { TyreSet, TyreWorkload } from './tyreWear';
@@ -44,12 +44,20 @@ export interface WheelInfo {
   spin: number;
 }
 
+/** Body stops of a road or racing car: 12 cm of heave, 5.7° of pitch, 8° of roll. */
+export const BODY_STOPS: Readonly<BodyStops> = { heave: 0.12, pitch: 0.1, roll: 0.14 };
 const RHO = 1.225;
 /** Minimum speed used as slip denominator (avoids the singularity at rest). */
 const SLIP_V_MIN = 3;
 const RPM_PER_RADS = 60 / (2 * Math.PI);
 /** Radial stiffness of a tyre (N/m): 200–300 kN/m for racing and road tyres alike. */
 const TYRE_RATE = 2.5e5;
+const OPEN: DiffParams = { type: 'open', preload: 0, ratio: 0 };
+const LOCKED: DiffParams = { type: 'locked', preload: 0, ratio: 0 };
+/** Four-wheel drive without a centre differential given: open, 40 % of the torque to the front. */
+const CENTRE_DEFAULT: DiffParams & { split: number } = { ...OPEN, split: 0.4 };
+/** Fastest speed (m/s) at which the transfer case changes range: a crawl. */
+export const RANGE_SHIFT_SPEED = 1.5;
 
 /**
  * Planar 4-wheel vehicle model with spinning wheels and a sprung body.
@@ -64,7 +72,8 @@ const TYRE_RATE = 2.5e5;
  *  2. slip angles are low-pass filtered by the tyre relaxation length;
  *  3. wheel spin: each axle's wheel speeds are advanced with an implicit
  *     (linearised backward Euler) step, including engine/drive torque, the
- *     differential coupling and the tyre reaction; brakes then clamp the
+ *     differential coupling and the tyre reaction; on a four-wheel drive the
+ *     centre differential then couples the two axles; brakes then clamp the
  *     speed towards zero, which is how wheels lock;
  *  4. tyre forces from the slip ratio and slip angle (combined slip), summed
  *     into Fx, Fy and the yaw moment Mz;
@@ -116,11 +125,24 @@ export class CarPhysics {
   readonly wheelRise = [0, 0, 0, 0];
   private riseV = [0, 0, 0, 0];
   /**
+   * Slope of that relief under each wheel along the car's heading (dy/dx,
+   * rocks; 0 elsewhere). The ground pushes back along its normal: a wheel
+   * climbing a rock's face is held back by its load × that slope (and
+   * pushed on coming down the far side), so a rock takes torque to climb.
+   */
+  readonly climb = [0, 0, 0, 0];
+  /**
    * The car's tyres (temperature, wear, compound), owned by the car and
    * handed to the physics: their grip scales each wheel's friction, and each
    * step heats and wears them. Null: tyres that never change (grip 1).
    */
   tyres: TyreSet | null = null;
+  /**
+   * Differential lockers the driver has engaged: each one locks its
+   * differential whatever the car's own (an axle's only when it is driven,
+   * the centre's only on a four-wheel drive).
+   */
+  readonly lockers = { front: false, centre: false, rear: false };
   readonly wheels: WheelInfo[];
   readonly gearbox: Gearbox;
   throttleOut = 0;
@@ -134,6 +156,7 @@ export class CarPhysics {
   private kArb: [number, number];
   private iPitch: number;
   private iRoll: number;
+  private stops: Readonly<BodyStops>;
   private absGain = [1, 1, 1, 1];
   private axleShare: [number, number];
   private ax = 0;
@@ -146,6 +169,8 @@ export class CarPhysics {
   private alpha = [0, 0, 0, 0];
   private load = [0, 0, 0, 0];
   private tf: TyreForce = { fx: 0, fy: 0, rho: 0 };
+  private compliance = [0, 0, 0, 0];
+  private axleInertia: [number, number] = [0, 0];
   private work: TyreWorkload = { fx: 0, fy: 0, slipX: 0, slipY: 0, load: 0, speed: 0, width: 0 };
 
   constructor(readonly p: CarParams) {
@@ -157,7 +182,8 @@ export class CarPhysics {
     this.wx = [a, a, -b, -b];
     this.wy = [t, -t, t, -t];
     this.wheels = this.wx.map(() => ({ fz: 0, slipAngle: 0, slipRatio: 0, slide: 0, usage: 0, locked: false, omega: 0, wx: 0, wz: 0, spin: 0 }));
-    this.axleShare = p.drive === 'rwd' ? [0, 1] : p.drive === 'fwd' ? [1, 0] : [0.4, 0.6];
+    const split = (p.centreDiff ?? CENTRE_DEFAULT).split;
+    this.axleShare = p.drive === 'rwd' ? [0, 1] : p.drive === 'fwd' ? [1, 0] : [split, 1 - split];
     this.gearbox = new Gearbox(p);
     this.rpm = p.engine.idleRpm;
 
@@ -177,6 +203,7 @@ export class CarPhysics {
     ];
     this.iPitch = 0.2 * m * L * L;
     this.iRoll = 0.15 * m * p.track * p.track;
+    this.stops = s.stops ?? BODY_STOPS;
   }
 
   get speed(): number {
@@ -201,6 +228,59 @@ export class CarPhysics {
     const c = Math.cos(this.heading);
     this.vx = vx * s + vz * c;
     this.vy = vx * c - vz * s;
+  }
+
+  /** The transfer case is in low range. */
+  get lowRange(): boolean {
+    return this.gearbox.range > 1;
+  }
+
+  /**
+   * Puts the transfer case in low (or high) range. It only changes near a
+   * standstill (RANGE_SHIFT_SPEED), and a car without a low range stays in
+   * high. Returns whether the car is now in the range asked for.
+   */
+  setLowRange(on: boolean): boolean {
+    const range = on ? this.p.lowRange ?? 1 : 1;
+    if (range !== this.gearbox.range && this.speed <= RANGE_SHIFT_SPEED) this.gearbox.range = range;
+    return this.lowRange === on;
+  }
+
+  /** The differential of an axle (0 front, 1 rear) as it works now: the car's, or locked by the driver. */
+  axleDiff(axle: 0 | 1): DiffParams {
+    if (this.axleShare[axle] === 0) return OPEN;
+    if (this.lockers[axle === 0 ? 'front' : 'rear']) return LOCKED;
+    return axle === 0 && this.p.drive === 'awd' && this.p.diffFront ? this.p.diffFront : this.p.diff;
+  }
+
+  /**
+   * Engages the next set of lockers: rear, then front and rear, then none
+   * (the centre is left as it is). Returns false on a car whose axles
+   * cannot be locked (not a four-wheel drive).
+   */
+  cycleLockers(): boolean {
+    if (this.p.drive !== 'awd') return false;
+    const l = this.lockers;
+    if (!l.rear) l.rear = true;
+    else if (!l.front) l.front = true;
+    else l.front = l.rear = false;
+    return true;
+  }
+
+  /**
+   * What the four-wheel drive is doing, for the HUD: the range (4H, 4L)
+   * and which axles are locked; null on a two-wheel drive.
+   */
+  drivetrainLabel(): string | null {
+    if (this.p.drive !== 'awd') return null;
+    const locked = (['front', 'rear'] as const).filter((_, axle) => this.axleDiff(axle as 0 | 1).type === 'locked');
+    return `${this.lowRange ? '4L' : '4H'} · ${locked.length ? locked.join(' + ') + ' locked' : 'open diffs'}`;
+  }
+
+  /** The centre differential as it works now (four-wheel drive only, else null). */
+  centreDiff(): DiffParams | null {
+    if (this.p.drive !== 'awd') return null;
+    return this.lockers.centre ? LOCKED : this.p.centreDiff ?? CENTRE_DEFAULT;
   }
 
   /** Steering lock available at the current speed. */
@@ -233,7 +313,7 @@ export class CarPhysics {
    * differential coupling c·(ωL − ωR). This stays stable even though the
    * tyre is very stiff relative to the tiny wheel inertia.
    */
-  private solveAxle(i: number, j: number, torque: number, inertia: number, dt: number, driven: boolean): void {
+  private solveAxle(i: number, j: number, torque: number, inertia: number, dt: number, diff: DiffParams): void {
     const p = this.p;
     const R = p.wheelRadius;
     const wi = this.wheels[i];
@@ -247,7 +327,6 @@ export class CarPhysics {
     const dj = inertia / dt + jj;
     const ri = torque / 2 - fi * R;
     const rj = torque / 2 - fj * R;
-    const diff = driven ? p.diff : { type: 'open' as const, preload: 0, ratio: 0 };
     let c = diff.type === 'locked' ? 2e4 : diff.type === 'lsd' ? 400 : 0;
     const slipW = wi.omega - wj.omega;
     let dwi: number;
@@ -275,6 +354,35 @@ export class CarPhysics {
     }
     wi.omega += dwi;
     wj.omega += dwj;
+  }
+
+  /**
+   * Centre differential: after each axle has taken its step, the torque the
+   * coupling passes from the faster axle to the slower one, solved the same
+   * implicit way. A torque T taken from the front and given to the rear
+   * changes each wheel by ∓(T/2)·g, g = 1 / (I/dt + R·dFx/dω) its
+   * compliance (inertia and the tyre's grip), and each axle's mean speed by
+   * ∓T·G, G = (g_left + g_right) / 4: they meet for T = slip / (G_front +
+   * G_rear). A limited-slip centre caps it.
+   */
+  private coupleAxles(diff: DiffParams, torque: number, inertia: [number, number], dt: number): void {
+    if (diff.type === 'open') return;
+    const R = this.p.wheelRadius;
+    const w = this.wheels;
+    const g = this.compliance;
+    const eps = 0.05;
+    for (let k = 0; k < 4; k++) {
+      const f = this.tyreFx(k, w[k].omega);
+      const jk = Math.max(0, (this.tyreFx(k, w[k].omega + eps) - f) / eps) * R;
+      g[k] = 1 / (inertia[k < 2 ? 0 : 1] / dt + jk);
+    }
+    const slip = (w[0].omega + w[1].omega) / 2 - (w[2].omega + w[3].omega) / 2;
+    let t = slip / ((g[0] + g[1]) / 4 + (g[2] + g[3]) / 4);
+    if (diff.type === 'lsd') {
+      const cap = diff.preload + diff.ratio * Math.abs(torque);
+      t = clamp(t, -cap, cap);
+    }
+    for (let k = 0; k < 4; k++) w[k].omega += (k < 2 ? -t : t) * 0.5 * g[k];
   }
 
   step(dt: number, c: Controls, assists: Assists): void {
@@ -368,11 +476,14 @@ export class CarPhysics {
     const reflected = gb.shifting ? 0 : (p.engineInertia * ratio * ratio * clutch) / 2;
 
     // --- Wheel spin ----------------------------------------------------------
-    for (let axle = 0; axle < 2; axle++) {
+    for (const axle of [0, 1] as const) {
       const share = this.axleShare[axle];
       const i = axle * 2;
-      this.solveAxle(i, i + 1, wheelTorque * share, p.wheelInertia + reflected * share, dt, share > 0);
+      this.axleInertia[axle] = p.wheelInertia + reflected * share;
+      this.solveAxle(i, i + 1, wheelTorque * share, this.axleInertia[axle], dt, this.axleDiff(axle));
     }
+    const centre = this.centreDiff();
+    if (centre) this.coupleAxles(centre, wheelTorque, this.axleInertia, dt);
     // Brakes and handbrake clamp the wheel speed towards zero: if the torque
     // they can remove this step exceeds the spin, the wheel locks.
     for (let k = 0; k < 4; k++) {
@@ -397,7 +508,7 @@ export class CarPhysics {
       const vl = this.vl[k];
       const kappa = (w.omega * R - vl) / Math.max(Math.abs(vl), SLIP_V_MIN);
       const f = combinedSlip(kappa, this.alpha[k], this.fmax[k], tyre, this.tf);
-      const fx = f.fx - clamp(vl / 0.5, -1, 1) * (p.rollingRes + this.drag[k]) * this.load[k];
+      const fx = f.fx - clamp(vl / 0.5, -1, 1) * (p.rollingRes + this.drag[k]) * this.load[k] - this.climb[k] * this.load[k];
       const fy = f.fy;
       const d = front ? this.steer : 0;
       const cs = Math.cos(d);
@@ -567,11 +678,12 @@ export class CarPhysics {
     this.heave += this.heaveV * dt;
     this.pitch += this.pitchV * dt;
     this.roll += this.rollV * dt;
-    // Bump stops.
+    // Bump stops (CarParams.suspension.stops).
     const lim = (val: number, max: number, vel: number): [number, number] => (Math.abs(val) > max ? [Math.sign(val) * max, 0] : [val, vel]);
-    [this.heave, this.heaveV] = lim(this.heave, 0.12, this.heaveV);
-    [this.pitch, this.pitchV] = lim(this.pitch, 0.1, this.pitchV);
-    [this.roll, this.rollV] = lim(this.roll, 0.14, this.rollV);
+    const st = this.stops;
+    [this.heave, this.heaveV] = lim(this.heave, st.heave, this.heaveV);
+    [this.pitch, this.pitchV] = lim(this.pitch, st.pitch, this.pitchV);
+    [this.roll, this.rollV] = lim(this.roll, st.roll, this.rollV);
   }
 
   /**
@@ -608,6 +720,7 @@ export class CarPhysics {
     this.alpha.fill(0);
     this.absGain.fill(1);
     this.relief.fill(0);
+    this.climb.fill(0);
     this.wheelRise.fill(0);
     this.riseV.fill(0);
     this.prevBeta = 0;

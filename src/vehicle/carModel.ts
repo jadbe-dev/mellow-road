@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { coloured, GeomBuilder, mergeColoured } from '../world/geom';
 
-export type CarKind = 'sedan' | 'drift' | 'f1' | 'hatch' | 'van' | 'truck';
+export type CarKind = 'sedan' | 'drift' | 'f1' | 'hatch' | 'van' | 'truck' | 'crawler';
 
 interface Dims {
   length: number;
@@ -21,6 +21,7 @@ export const KIND_DIMS: Record<CarKind, Dims> = {
   hatch: { length: 4.0, width: 1.75, front: 1.0, rear: -1.5, track: 1.5, wheelR: 0.3, wheelW: 0.22 },
   van: { length: 4.9, width: 1.95, front: 1.2, rear: -1.9, track: 1.65, wheelR: 0.34, wheelW: 0.25 },
   truck: { length: 13, width: 2.5, front: 4.9, rear: -5.4, track: 2.0, wheelR: 0.5, wheelW: 0.4 },
+  crawler: { length: 4.3, width: 1.95, front: 1.15, rear: -1.3, track: 1.7, wheelR: 0.45, wheelW: 0.32 },
 };
 
 const DARK = 0x26282b;
@@ -293,6 +294,38 @@ function buildParts(kind: CarKind, color: number): Parts {
             p.body.push(box(0.06, 0.08, 2.0, s * 0.9, 0.4, -0.05, DARK));
           }
           p.body.push(box(1.6, 0.05, 0.16, 0, 0.42, 2.15, DARK));
+        },
+      );
+    case 'crawler':
+      // A lifted, boxy two-door off-roader: upright windscreen, flat roof, high sills.
+      return roadCar(
+        kind,
+        color,
+        {
+          keys: [
+            [2.05, 0.8, 1.05, 1.12, 0.9, 0.86],
+            [1.9, 0.75, 1.22, 1.3, 0.96, 0.9],
+            [0.55, 0.75, 1.25, 1.36, 0.97, 0.92],
+            [0.25, 0.75, 1.28, 2.0, 0.97, 0.84],
+            [-1.95, 0.75, 1.28, 2.02, 0.97, 0.86],
+            [-2.2, 0.8, 1.25, 1.95, 0.95, 0.86],
+          ],
+          glassTop: [[0.55, 0.25]],
+          glassSide: [[0.45, -0.6], [-0.75, -1.85]],
+          mirrorZ: 0.45,
+          tailGlass: [0.42, 1.68],
+        },
+        (p) => {
+          // Winch bumper, skid plate, roof rack, spare wheel, rock sliders, fender flares.
+          p.body.push(box(1.95, 0.24, 0.24, 0, 0.86, 2.12, DARK));
+          p.body.push(box(1.1, 0.06, 1.2, 0, 0.62, 1.2, DARK));
+          p.body.push(box(1.62, 0.07, 1.7, 0, 2.09, -0.85, DARK));
+          p.body.push(box(0.72, 0.72, 0.24, 0, 1.22, -2.34, TRIM));
+          p.body.push(box(0.36, 0.36, 0.25, 0, 1.22, -2.35, 0x6b6e72));
+          for (const s of [-1, 1]) {
+            p.body.push(box(0.09, 0.11, 2.1, s * 0.99, 0.72, -0.08, DARK));
+            for (const z of [1.15, -1.3]) p.body.push(box(0.12, 0.1, 1.1, s * 0.99, 1.05, z, DARK));
+          }
         },
       );
     case 'f1': {

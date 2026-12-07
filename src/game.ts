@@ -505,6 +505,8 @@ export class Game {
       if (a === 'shiftUp' && !this.settings.autoGear) s.player.phys.gearbox.shiftUp(s.player.phys.vx);
       if (a === 'shiftDown' && !this.settings.autoGear) s.player.phys.gearbox.shiftDown(s.player.phys.vx);
       if (a === 'limiter') this.toggleLimiter(s);
+      if (a === 'lowRange') this.toggleLowRange(s);
+      if (a === 'lockers' && s.player.phys.cycleLockers()) this.hud.showHint(s.player.phys.drivetrainLabel() ?? '', 1.5);
       if (a === 'dev' || (this.dev.visible && a.startsWith('dev'))) this.devAction(s, a);
     }
     if (this.recorder && this.state === 'drive') this.recorder.add(s.player.phys.x, s.player.phys.z);
@@ -599,6 +601,7 @@ export class Game {
         sectors: s.timing?.readout() ?? null,
         delta: s.timing?.delta() ?? null,
         pit: s.player.limiter && s.world.pitLane ? `pit limiter · ${s.world.pitLane.limitKmh} km/h` : null,
+        drivetrain: s.mode.car.lowRange ? ph.drivetrainLabel() : null,
       });
     }
     // Minimap: only while driving (or paused), hidden with the HUD (H) or in the settings.
@@ -610,6 +613,14 @@ export class Game {
     if (tyresShown) this.tyreWidget.update(dt, s.player.tyres);
 
     this.renderer.render(this.scene, this.cam.camera);
+  }
+
+  /** The transfer case key: high and low range on a car that has a low range, changed at a crawl only. */
+  private toggleLowRange(s: Session): void {
+    const ph = s.player.phys;
+    if (!ph.p.lowRange) return;
+    const low = !ph.lowRange;
+    this.hud.showHint(ph.setLowRange(low) ? (low ? 'Low range · 4L' : 'High range · 4H') : 'Stop to change range', 1.5);
   }
 
   /** The pit limiter key: on and off where the circuit has a pit lane in play. */

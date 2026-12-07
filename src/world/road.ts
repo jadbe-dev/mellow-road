@@ -3,6 +3,7 @@ import { clamp, smoothstep, wrapAngle } from '../core/math';
 import type { RoadParams } from '../modes/types';
 import type { CircuitLap } from './circuit';
 import { KERB_TYPES, KERB_WIDTH, kerbCuts, kerbHeight, ruleKerb, type KerbFeel, type KerbType, type KerbZone } from './kerbs';
+import { rockDy, rockSlope } from './rocks';
 
 /** Distance between centreline samples (m). */
 export const DS = 2;
@@ -194,6 +195,18 @@ export class RoadPath {
   shoulderDy(u: number): number {
     const p = this.params;
     return Math.abs(u) <= p.width / 2 + (p.kerbs ? KERB_WIDTH : 0) ? 0 : SHOULDER_DY;
+  }
+
+  /** Height of the trail's rocks above the road plane at (s, u): 0 without rocks (RoadParams.rocks), and on circuits. */
+  rockDy(s: number, u: number): number {
+    const r = this.params.rocks;
+    return r && !this.loop ? rockDy(this.seed, r, this.params.width, s, u) : 0;
+  }
+
+  /** Slope of the rocks at (s, u) going in the direction (ds, du) of the road's frame (unit length): > 0 climbing. */
+  rockSlope(s: number, u: number, ds: number, du: number): number {
+    const r = this.params.rocks;
+    return r && !this.loop ? rockSlope(this.seed, r, this.params.width, s, u, ds, du) : 0;
   }
 
   /** Height of the drawn surface at (s, u) above the road plane: kerbs stand proud, shoulders sit a little lower. */

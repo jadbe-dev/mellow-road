@@ -33,6 +33,12 @@ export class Gearbox {
   /** True when the last automatic shift was an upshift. */
   private lastAutoUp = false;
 
+  /**
+   * Transfer case: 1 in high range, the car's low-range ratio in low range
+   * (CarPhysics.setLowRange). It multiplies every gear, reverse included.
+   */
+  range = 1;
+
   constructor(private p: CarParams) {}
 
   get count(): number {
@@ -40,8 +46,8 @@ export class Gearbox {
   }
 
   get ratio(): number {
-    if (this.gear > 0) return this.p.gears[this.gear - 1] * this.p.finalDrive;
-    return -this.p.reverseRatio * this.p.finalDrive;
+    if (this.gear > 0) return this.p.gears[this.gear - 1] * this.p.finalDrive * this.range;
+    return -this.p.reverseRatio * this.p.finalDrive * this.range;
   }
 
   get shifting(): boolean {
@@ -54,7 +60,7 @@ export class Gearbox {
   }
 
   rpmInGear(vx: number, gear: number): number {
-    const r = gear > 0 ? this.p.gears[gear - 1] * this.p.finalDrive : this.p.reverseRatio * this.p.finalDrive;
+    const r = (gear > 0 ? this.p.gears[gear - 1] : this.p.reverseRatio) * this.p.finalDrive * this.range;
     return (Math.abs(vx) / this.p.wheelRadius) * r * RPM_PER_RADS;
   }
 

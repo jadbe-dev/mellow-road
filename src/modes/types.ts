@@ -1,7 +1,8 @@
 import type { TyreParams } from '../vehicle/tyre';
 import type { CompoundId } from '../vehicle/tyreWear';
+import type { RockParams } from '../world/rocks';
 
-export type ModeId = 'f1' | 'drift' | 'highway';
+export type ModeId = 'f1' | 'drift' | 'highway' | 'crawler';
 
 export interface RoadParams {
   /** Asphalt width in metres. */
@@ -25,7 +26,8 @@ export interface RoadParams {
   kerbs: boolean;
   rails: boolean;
   lamps: boolean;
-  markings: 'f1' | 'country' | 'highway';
+  /** Paint on the road: a circuit's edge lines, a country road's, a motorway's lanes, or none on a dirt trail (two darker ruts). */
+  markings: 'f1' | 'country' | 'highway' | 'trail';
   hillAmp: number;
   hillScale: number;
   treeDensity: number;
@@ -43,6 +45,8 @@ export interface RoadParams {
   };
   /** Corners tighter than this radius (m) get red and white kerbs on circuits (default 260). */
   kerbRadius?: number;
+  /** Rocks strewn on the road (a dirt trail), felt by the wheels and drawn with the road; none by default. */
+  rocks?: RockParams;
 }
 
 /** Sound character of an engine (plain data: the audio code reads it, the mode config does not depend on it). */
@@ -80,6 +84,17 @@ export interface EngineParams {
   engineBrake: number;
   /** Sound character: synth, gearshifts, overrun pops, rev limiter. */
   sound: EngineSound;
+}
+
+/**
+ * A differential. open: equal torque (an unloaded wheel spins); lsd:
+ * clutch-type limited slip, transfers up to preload + ratio·|T| to the
+ * slower side; locked: both sides turn together.
+ */
+export interface DiffParams {
+  type: 'open' | 'lsd' | 'locked';
+  preload: number;
+  ratio: number;
 }
 
 export interface CarParams {
@@ -131,17 +146,33 @@ export interface CarParams {
   wheelInertia: number;
   /** Engine + flywheel inertia (kg·m²), felt at the wheels through the gearing. */
   engineInertia: number;
+  /** Driven-axle differential (both axles of a four-wheel drive, unless diffFront is given). */
+  diff: DiffParams;
+  /** Four-wheel drive: the front axle's differential when it differs from `diff`, which is then the rear's. */
+  diffFront?: DiffParams;
   /**
-   * Driven-axle differential. open: equal torque (an unloaded wheel spins);
-   * lsd: clutch-type limited slip, transfers up to preload + ratio·|T| to the
-   * slower wheel; locked: both wheels turn together.
+   * Four-wheel drive: the centre differential between the axles. `split` is
+   * the front axle's share of the drive torque. Open, each axle keeps its
+   * share whatever the other does; lsd, up to preload + ratio·|T| goes to
+   * the slower axle; locked, both axles turn together (a part-time 4x4).
+   * Default: open, 40 % front.
    */
-  diff: { type: 'open' | 'lsd' | 'locked'; preload: number; ratio: number };
+  centreDiff?: DiffParams & { split: number };
+  /** Transfer case: ratio of the low range (2–4 on an off-roader), multiplying every gear. None without one. */
+  lowRange?: number;
   /**
    * Suspension: ride frequencies (Hz) and damping ratio. Anti-roll bars are
    * derived from rollPerG and rollDistFront.
    */
-  suspension: { freqFront: number; freqRear: number; damping: number };
+  suspension: {
+    freqFront: number;
+    freqRear: number;
+    damping: number;
+    /** How far the body may heave (m), pitch and roll (rad) on its springs. Default: BODY_STOPS, a road car's. */
+    stops?: BodyStops;
+    /** How far each wheel is drawn up or down to meet its own patch of ground (m). Default: 0.15. */
+    wheelTravel?: number;
+  };
   /** Body dimensions for collisions and rendering. */
   body: { length: number; width: number; height: number };
   /** Steady-state body roll (degrees per g of lateral acceleration). */
@@ -153,8 +184,15 @@ export interface CarParams {
    * driftThrottle: throttle sets the rear wheelspin target (drift mode).
    */
   assist: { slipAngle: number; stiffness: number; damping: number; driftThrottle: boolean };
-  style: 'f1' | 'drift' | 'sedan';
+  style: 'f1' | 'drift' | 'sedan' | 'crawler';
   color: number;
+}
+
+/** Limits of the sprung body's motion: heave (m), pitch and roll (rad). */
+export interface BodyStops {
+  heave: number;
+  pitch: number;
+  roll: number;
 }
 
 export interface TrafficParams {

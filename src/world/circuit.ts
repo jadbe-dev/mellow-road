@@ -494,6 +494,7 @@ export function circuitRoad(base: RoadParams, data: CircuitData): RoadParams {
     // Light posts on every circuit, lit at dusk (floodlit night sessions).
     lamps: true,
     markings: 'f1',
+    rocks: undefined,
     hillAmp: 7,
     hillScale: 420,
     treeDensity: city ? 0 : desert ? 2 : street ? 6 : 22,

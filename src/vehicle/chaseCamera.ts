@@ -21,6 +21,8 @@ const EYE: Record<string, [number, number, number]> = {
   drift: [0.34, 1.38, 0.77],
   // Just above the halo's tube (0.84 m): lower, the bar hides the horizon and everything along the track.
   f1: [0, 0.95, 0.25],
+  // High up behind the upright windscreen, the bonnet's edge in view.
+  crawler: [0.4, 1.9, -0.05],
 };
 
 /**

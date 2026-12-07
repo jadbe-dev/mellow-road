@@ -8,6 +8,9 @@ export type Action =
   | 'shiftDown'
   | 'hud'
   | 'limiter'
+  // Four-wheel drive: transfer case range, differential lockers
+  | 'lowRange'
+  | 'lockers'
   // Developer tools (docs/specs/bord-de-piste.md §6): overlay, zone corner, pit lane recording, pit lane copy
   | 'dev'
   | 'devZone'
@@ -29,6 +32,8 @@ const KEY_ACTIONS: Record<string, Action> = {
   KeyQ: 'shiftDown',
   KeyH: 'hud',
   KeyL: 'limiter',
+  KeyG: 'lowRange',
+  KeyX: 'lockers',
   // The key left of 1 (² on AZERTY keyboards).
   Backquote: 'dev',
   KeyK: 'devZone',
@@ -52,6 +57,9 @@ const PAD_ACTIONS: [number, Action[]][] = [
   [8, ['hud']],
   [9, ['settings']],
   [10, ['limiter']],
+  // D-pad up and down navigate the menus; while driving they work the transfer case and the lockers.
+  [12, ['lowRange']],
+  [13, ['lockers']],
 ];
 
 const NAV: Action[] = ['up', 'down', 'left', 'right'];

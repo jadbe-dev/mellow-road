@@ -13,6 +13,7 @@ describe('simulation modules', () => {
       sideCorridor: () => import('../src/world/sideCorridor'),
       barriers: () => import('../src/world/barriers'),
       road: () => import('../src/world/road'),
+      rocks: () => import('../src/world/rocks'),
       kerbs: () => import('../src/world/kerbs'),
       tracksideData: () => import('../src/world/tracksideData'),
       lapTimer: () => import('../src/world/lapTimer'),

@@ -11,7 +11,7 @@ import { TILE } from '../world/scenery';
 import { newPitWatch, type PitLaneLayout, type PitWatch } from '../world/pitLane';
 import { baseSurface, surfaceAt, type TracksideData } from '../world/tracksideData';
 import type { World } from '../world/world';
-import { CarPhysics, type Assists, type Controls } from './carPhysics';
+import { BODY_STOPS, CarPhysics, type Assists, type Controls } from './carPhysics';
 import { CarVisual, type CarKind, type CarMaterials } from './carModel';
 import { SURFACE_GRIP } from './surfaceGrip';
 import { TyreSet, TYRE_COMPOUNDS, type TyreCompound } from './tyreWear';
@@ -20,7 +20,9 @@ const SUBSTEPS = 2;
 /** Length of a tyre's contact patch (m), over which it feels the kerb ridges averaged: ~20 cm under a racing or road car. */
 const PATCH = 0.2;
 /** Gap between the floor and the ground at rest (m): the F1's plank rides low. */
-const CLEARANCE: Record<CarKind, number> = { f1: 0.035, drift: 0.09, sedan: 0.1, hatch: 0.1, van: 0.12, truck: 0.15 };
+const CLEARANCE: Record<CarKind, number> = { f1: 0.035, drift: 0.09, sedan: 0.1, hatch: 0.1, van: 0.12, truck: 0.15, crawler: 0.3 };
+/** Grip and rolling drag of a dirt trail's packed surface (RoadParams.markings 'trail'). */
+const DIRT = { grip: 0.82, drag: 0.012 };
 
 interface Recover {
   t: number;
@@ -87,6 +89,8 @@ export class Player {
   /** Road profile of the current world (a circuit overrides the mode's own). */
   private rp: RoadParams;
   private tyreSet: TyreSet;
+  /** Furthest a wheel is drawn above or below the plane of the four contact points (m). */
+  private wheelTravel: number;
 
   /** @param tyres the set fitted at the start (default: a new set of the mode's first compound). */
   constructor(
@@ -97,13 +101,15 @@ export class Player {
     this.phys = new CarPhysics(mode.car);
     this.tyreSet = tyres;
     this.phys.tyres = tyres;
-    const kind: CarKind = mode.car.style === 'f1' ? 'f1' : mode.car.style === 'drift' ? 'drift' : 'sedan';
+    const style = mode.car.style;
+    const kind: CarKind = style === 'f1' || style === 'drift' || style === 'crawler' ? style : 'sedan';
     this.visual = new CarVisual(kind, mode.car.color, mats, true, this.tailMat);
     const b = mode.car.body;
     this.obb = { x: 0, z: 0, heading: 0, hl: b.length / 2, hw: b.width / 2 };
     this.body.invMass = 1 / mode.car.mass;
     this.body.invInertia = 1 / mode.car.inertia;
     this.rp = mode.road;
+    this.wheelTravel = mode.car.suspension.wheelTravel ?? 0.15;
   }
 
   /** The tyres on the car: temperature, wear and compound of each wheel. */
@@ -124,7 +130,7 @@ export class Player {
   /** Offset of the body centre from the CG (the CG sits between the axles). */
   get bodyOffset(): number {
     const k = this.visual.kind;
-    return k === 'f1' ? 0.5 : k === 'drift' ? 0.21 : -0.32;
+    return k === 'f1' ? 0.5 : k === 'drift' ? 0.21 : k === 'crawler' ? -0.15 : -0.32;
   }
 
   place(world: World, s: number, u: number, speed: number): void {
@@ -220,8 +226,10 @@ export class Player {
     if (zone) {
       ({ grip: g, drag: d, sink } = SURFACE_GRIP[zone]);
       if (zone === 'grass' || zone === 'gravel' || zone === 'sand') ground = zone;
-    } else if (a <= w2 || onRamp) [g, d] = [1, 0];
-    else if (a <= kerb) {
+    } else if (a <= w2 || onRamp) {
+      // Packed dirt sounds and shakes like the road: the trail's loose shoulder is the gravel.
+      [g, d] = p.markings === 'trail' ? [DIRT.grip, DIRT.drag] : [1, 0];
+    } else if (a <= kerb) {
       // A kerb, or along the straights a flat strip of tarmac run-off.
       if (type) [g, d, ground] = [KERB_GRIP * (wet < 1 ? WET_PAINT : 1), KERB_DRAG, 'kerb'];
       else ({ grip: g, drag: d } = SURFACE_GRIP.tarmacRunoff);
@@ -306,13 +314,16 @@ export class Player {
       const u = pr.u + dx * ch - dz * sh;
       const paved = this.paved[k];
       ph.relief[k] = 0;
+      ph.climb[k] = 0;
       if (paved !== null) this.ground[k] = paved;
       else if (this.onPit[k] !== null) this.ground[k] = this.onPit[k]!;
       else if (Math.abs(u) <= hw) {
         const along = dx * sh + dz * ch;
         // Shoulders sit a little lower, as the road mesh draws them; kerbs stand proud.
         this.ground[k] = pr.y + roadSlope * along + bank * u + road.shoulderDy(u);
-        ph.relief[k] = road.kerbDy(pr.s + along, u, feel);
+        ph.relief[k] = road.kerbDy(pr.s + along, u, feel) + road.rockDy(pr.s + along, u);
+        // The car's heading in the road's frame: how fast it climbs the rocks' faces.
+        ph.climb[k] = road.rockSlope(pr.s + along, u, Math.cos(ph.heading - pr.h), Math.sin(ph.heading - pr.h));
       } else this.ground[k] = t.surfaceAt(w.wx, w.wz);
       this.ground[k] -= this.sink[k];
     }
@@ -336,7 +347,7 @@ export class Player {
     const ys = [T / 2, -T / 2, T / 2, -T / 2];
     for (let i = 0; i < 4; i++) {
       const plane = this.y + slope * xs[i] + side * ys[i];
-      this.wheelDrop[i] = clamp(g[i] + ph.wheelRise[i] - plane, -0.15, 0.15);
+      this.wheelDrop[i] = clamp(g[i] + ph.wheelRise[i] - plane, -this.wheelTravel, this.wheelTravel);
     }
     // Vertical curvature (crests and dips) from the smooth ground, not the facets.
     if (Math.abs(pr.u) <= hw || this.inPitLane) {
@@ -377,7 +388,9 @@ export class Player {
     }
     const clearance = CLEARANCE[this.visual.kind];
     const sunk = smoothstep(clearance * 0.7, clearance, Math.max(...this.sink));
-    const bottomed = smoothstep(0.09, 0.115, -ph.heave);
+    // The floor starts to touch 3 cm before the body's heave stop, and rubs hard 5 mm before it.
+    const stop = (this.mode.car.suspension.stops ?? BODY_STOPS).heave;
+    const bottomed = smoothstep(stop - 0.03, stop - 0.005, -ph.heave);
     this.plank = Math.max(sunk, bottomed);
   }
 

@@ -42,6 +42,11 @@ export const ENGINE_BANKS: Record<string, EngineLoop[]> = {
     { file: 'i6t_rev', rpm: 3530, cyl: 6 },
     { file: 'v6_rev', rpm: 4111, cyl: 6 },
   ],
+  // The off-roader's lazy straight six: the drift car's six-cylinder recordings, without its high-revving V6.
+  crawler: [
+    { file: 'i6_idle', rpm: 757, cyl: 6 },
+    { file: 'i6t_rev', rpm: 3530, cyl: 6 },
+  ],
   // Built by scripts/build-engine-loops.cjs: a V6 race engine low down, a 2012
   // F1 V8 high up, spaced so the loudest loop never plays below 0.8× or above
   // 1.25× its recorded speed between idle and the redline. No gearshift sweeps
