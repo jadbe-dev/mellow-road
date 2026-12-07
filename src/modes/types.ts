@@ -82,6 +82,17 @@ export interface EngineParams {
   sound: EngineSound;
 }
 
+/**
+ * A differential. open: equal torque (an unloaded wheel spins); lsd:
+ * clutch-type limited slip, transfers up to preload + ratio·|T| to the
+ * slower side; locked: both sides turn together.
+ */
+export interface DiffParams {
+  type: 'open' | 'lsd' | 'locked';
+  preload: number;
+  ratio: number;
+}
+
 export interface CarParams {
   mass: number;
   /** Yaw inertia (kg·m²). */
@@ -131,12 +142,20 @@ export interface CarParams {
   wheelInertia: number;
   /** Engine + flywheel inertia (kg·m²), felt at the wheels through the gearing. */
   engineInertia: number;
+  /** Driven-axle differential (both axles of a four-wheel drive, unless diffFront is given). */
+  diff: DiffParams;
+  /** Four-wheel drive: the front axle's differential when it differs from `diff`, which is then the rear's. */
+  diffFront?: DiffParams;
   /**
-   * Driven-axle differential. open: equal torque (an unloaded wheel spins);
-   * lsd: clutch-type limited slip, transfers up to preload + ratio·|T| to the
-   * slower wheel; locked: both wheels turn together.
+   * Four-wheel drive: the centre differential between the axles. `split` is
+   * the front axle's share of the drive torque. Open, each axle keeps its
+   * share whatever the other does; lsd, up to preload + ratio·|T| goes to
+   * the slower axle; locked, both axles turn together (a part-time 4x4).
+   * Default: open, 40 % front.
    */
-  diff: { type: 'open' | 'lsd' | 'locked'; preload: number; ratio: number };
+  centreDiff?: DiffParams & { split: number };
+  /** Transfer case: ratio of the low range (2–4 on an off-roader), multiplying every gear. None without one. */
+  lowRange?: number;
   /**
    * Suspension: ride frequencies (Hz) and damping ratio. Anti-roll bars are
    * derived from rollPerG and rollDistFront.
