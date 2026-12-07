@@ -141,7 +141,15 @@ export interface CarParams {
    * Suspension: ride frequencies (Hz) and damping ratio. Anti-roll bars are
    * derived from rollPerG and rollDistFront.
    */
-  suspension: { freqFront: number; freqRear: number; damping: number };
+  suspension: {
+    freqFront: number;
+    freqRear: number;
+    damping: number;
+    /** How far the body may heave (m), pitch and roll (rad) on its springs. Default: BODY_STOPS, a road car's. */
+    stops?: BodyStops;
+    /** How far each wheel is drawn up or down to meet its own patch of ground (m). Default: 0.15. */
+    wheelTravel?: number;
+  };
   /** Body dimensions for collisions and rendering. */
   body: { length: number; width: number; height: number };
   /** Steady-state body roll (degrees per g of lateral acceleration). */
@@ -155,6 +163,13 @@ export interface CarParams {
   assist: { slipAngle: number; stiffness: number; damping: number; driftThrottle: boolean };
   style: 'f1' | 'drift' | 'sedan';
   color: number;
+}
+
+/** Limits of the sprung body's motion: heave (m), pitch and roll (rad). */
+export interface BodyStops {
+  heave: number;
+  pitch: number;
+  roll: number;
 }
 
 export interface TrafficParams {

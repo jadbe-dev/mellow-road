@@ -11,7 +11,7 @@ import { TILE } from '../world/scenery';
 import { newPitWatch, type PitLaneLayout, type PitWatch } from '../world/pitLane';
 import { baseSurface, surfaceAt, type TracksideData } from '../world/tracksideData';
 import type { World } from '../world/world';
-import { CarPhysics, type Assists, type Controls } from './carPhysics';
+import { BODY_STOPS, CarPhysics, type Assists, type Controls } from './carPhysics';
 import { CarVisual, type CarKind, type CarMaterials } from './carModel';
 import { SURFACE_GRIP } from './surfaceGrip';
 import { TyreSet, TYRE_COMPOUNDS, type TyreCompound } from './tyreWear';
@@ -87,6 +87,8 @@ export class Player {
   /** Road profile of the current world (a circuit overrides the mode's own). */
   private rp: RoadParams;
   private tyreSet: TyreSet;
+  /** Furthest a wheel is drawn above or below the plane of the four contact points (m). */
+  private wheelTravel: number;
 
   /** @param tyres the set fitted at the start (default: a new set of the mode's first compound). */
   constructor(
@@ -104,6 +106,7 @@ export class Player {
     this.body.invMass = 1 / mode.car.mass;
     this.body.invInertia = 1 / mode.car.inertia;
     this.rp = mode.road;
+    this.wheelTravel = mode.car.suspension.wheelTravel ?? 0.15;
   }
 
   /** The tyres on the car: temperature, wear and compound of each wheel. */
@@ -336,7 +339,7 @@ export class Player {
     const ys = [T / 2, -T / 2, T / 2, -T / 2];
     for (let i = 0; i < 4; i++) {
       const plane = this.y + slope * xs[i] + side * ys[i];
-      this.wheelDrop[i] = clamp(g[i] + ph.wheelRise[i] - plane, -0.15, 0.15);
+      this.wheelDrop[i] = clamp(g[i] + ph.wheelRise[i] - plane, -this.wheelTravel, this.wheelTravel);
     }
     // Vertical curvature (crests and dips) from the smooth ground, not the facets.
     if (Math.abs(pr.u) <= hw || this.inPitLane) {
@@ -377,7 +380,9 @@ export class Player {
     }
     const clearance = CLEARANCE[this.visual.kind];
     const sunk = smoothstep(clearance * 0.7, clearance, Math.max(...this.sink));
-    const bottomed = smoothstep(0.09, 0.115, -ph.heave);
+    // The floor starts to touch 3 cm before the body's heave stop, and rubs hard 5 mm before it.
+    const stop = (this.mode.car.suspension.stops ?? BODY_STOPS).heave;
+    const bottomed = smoothstep(stop - 0.03, stop - 0.005, -ph.heave);
     this.plank = Math.max(sunk, bottomed);
   }
 

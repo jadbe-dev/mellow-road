@@ -1,5 +1,5 @@
 import { approach, clamp, damp, G, lerp, smoothstep } from '../core/math';
-import type { CarParams } from '../modes/types';
+import type { BodyStops, CarParams } from '../modes/types';
 import { Gearbox, torqueAt } from './gearbox';
 import { combinedSlip, effectiveMu, peakSlipAngle, type TyreForce } from './tyre';
 import type { TyreSet, TyreWorkload } from './tyreWear';
@@ -44,6 +44,8 @@ export interface WheelInfo {
   spin: number;
 }
 
+/** Body stops of a road or racing car: 12 cm of heave, 5.7° of pitch, 8° of roll. */
+export const BODY_STOPS: Readonly<BodyStops> = { heave: 0.12, pitch: 0.1, roll: 0.14 };
 const RHO = 1.225;
 /** Minimum speed used as slip denominator (avoids the singularity at rest). */
 const SLIP_V_MIN = 3;
@@ -134,6 +136,7 @@ export class CarPhysics {
   private kArb: [number, number];
   private iPitch: number;
   private iRoll: number;
+  private stops: Readonly<BodyStops>;
   private absGain = [1, 1, 1, 1];
   private axleShare: [number, number];
   private ax = 0;
@@ -177,6 +180,7 @@ export class CarPhysics {
     ];
     this.iPitch = 0.2 * m * L * L;
     this.iRoll = 0.15 * m * p.track * p.track;
+    this.stops = s.stops ?? BODY_STOPS;
   }
 
   get speed(): number {
@@ -567,11 +571,12 @@ export class CarPhysics {
     this.heave += this.heaveV * dt;
     this.pitch += this.pitchV * dt;
     this.roll += this.rollV * dt;
-    // Bump stops.
+    // Bump stops (CarParams.suspension.stops).
     const lim = (val: number, max: number, vel: number): [number, number] => (Math.abs(val) > max ? [Math.sign(val) * max, 0] : [val, vel]);
-    [this.heave, this.heaveV] = lim(this.heave, 0.12, this.heaveV);
-    [this.pitch, this.pitchV] = lim(this.pitch, 0.1, this.pitchV);
-    [this.roll, this.rollV] = lim(this.roll, 0.14, this.rollV);
+    const st = this.stops;
+    [this.heave, this.heaveV] = lim(this.heave, st.heave, this.heaveV);
+    [this.pitch, this.pitchV] = lim(this.pitch, st.pitch, this.pitchV);
+    [this.roll, this.rollV] = lim(this.roll, st.roll, this.rollV);
   }
 
   /**
